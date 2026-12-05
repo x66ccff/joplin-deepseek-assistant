@@ -1,0 +1,25 @@
+{
+  "manifest_version": 1,
+  "id": "com.x66ccff.joplin.deepseek-assistant",
+  "app_min_version": "3.0",
+  "version": "1.0.0",
+  "name": "DeepSeek Assistant",
+  "description": "Chat directly with the official DeepSeek API (default: deepseek-flash) and let the model search, read, create, edit, move, and delete your Joplin notes. Built for Joplin Mobile (Android) & Desktop.",
+  "author": "x66ccff",
+  "homepage_url": "https://github.com/x66ccff/joplin-deepseek-assistant",
+  "repository_url": "https://github.com/x66ccff/joplin-deepseek-assistant",
+  "keywords": [
+    "deepseek",
+    "ai",
+    "chat",
+    "mobile",
+    "assistant"
+  ],
+  "categories": [
+    "productivity"
+  ],
+  "platforms": [
+    "desktop",
+    "mobile"
+  ]
+}
