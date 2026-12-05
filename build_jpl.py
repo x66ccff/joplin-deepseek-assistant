@@ -12,6 +12,7 @@ FILES = [
     "index.js",
     "webview.js",
     "webview.css",
+    "icon.png",
 ]
 
 

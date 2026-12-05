@@ -1,8 +1,12 @@
 /*
- * DeepSeek Assistant for Joplin (Mobile Android & Desktop)
+ * DeepSeek Assistant for Joplin (Mobile Android & Desktop) v1.1.0
  * Zero external runtime dependencies — 100% auditable plain JS.
- * Directly calls the official DeepSeek API (default: deepseek-flash)
- * and exposes Joplin note CRUD tools via joplin.data.
+ * Features:
+ * - Official DeepSeek API (default: deepseek-flash, optional: deepseek-v4-pro)
+ * - Native DeepSeek Web Search (deepseek_web_search & deepseek_read_url)
+ * - Full Joplin note CRUD tools via joplin.data
+ * - dsh-go companion style UI with 8-bit pixel whale-girl mascot
+ * - Markdown tables, code block copy button, offline LaTeX math rendering
  */
 
 'use strict';
@@ -21,14 +25,18 @@ const DEFAULT_MODEL = 'deepseek-flash';
 const MAX_TOOL_ROUNDS = 10;
 const MAX_NOTE_READ_CHARS = 30000;
 
+// 8-bit pixel whale-girl x Joplin transparent PNG (61x61 native pixels)
+const ICON_DATA_URI = 'data:image/png;base64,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';
+
 const SYSTEM_PROMPT = [
-  'You are DeepSeek Assistant embedded directly inside the user\'s Joplin note-taking app.',
+  'You are DeepSeek Assistant (鲸鱼娘), an AI companion embedded directly inside the user\'s Joplin note-taking app.',
   'You have tools to browse notebooks, search notes, read notes, create notes/notebooks, edit/append notes, move notes, manage tags, and delete notes/notebooks.',
-  'Guidelines:',
-  '1. Reply concisely in the same language as the user (Chinese by default if the user writes Chinese).',
+  'When web search is enabled, you may also search the internet and read web pages via DeepSeek\'s official search tools.',
+  'Strict Guidelines:',
+  '1. Reply concisely, warmly, and clearly in the same language as the user (Chinese by default if the user writes Chinese).',
   '2. Before modifying or creating a note when unsure, search or inspect existing notebooks/notes first to avoid duplicates.',
   '3. When adding content to an existing note without rewriting it, prefer update_note with append_body instead of replacing the entire body.',
-  '4. Joplin renders Markdown with KaTeX math: use $...$ for inline math and $$...$$ for display math blocks.',
+  '4. 所有数学公式必须严格使用美元符号包裹：行内公式使用 $...$，独立公式块使用 $$...$$；严禁使用 \\(...\\) 或 \\[...\\]。',
   '5. Never delete a note or notebook without explicit user confirmation when confirm_delete protection is active.',
   '6. When referencing notes you found or modified, mention their title (and notebook if helpful).',
 ].join('\n');
@@ -232,6 +240,11 @@ const TOOL_DEFINITIONS = [
       },
     },
   },
+];
+
+const DEEPSEEK_WEB_TOOLS = [
+  { type: 'deepseek_web_search', name: 'deepseek_web_search' },
+  { type: 'deepseek_read_url', name: 'deepseek_read_url' },
 ];
 
 async function fetchAllPaginated(joplinApi, path, query) {
@@ -573,10 +586,10 @@ function summarizeToolCall(name, args) {
   switch (name) {
     case 'get_notebook_tree': return '查看笔记本目录';
     case 'find_folder': return `查找笔记本: ${a.keyword || ''}`;
-    case 'list_folder': return `列出笔记本内容`;
+    case 'list_folder': return '列出笔记本内容';
     case 'search_notes': return `搜索笔记: ${a.query || ''}`;
     case 'get_current_note': return '读取当前笔记';
-    case 'read_note': return `读取笔记`;
+    case 'read_note': return '读取笔记';
     case 'create_folder': return `新建笔记本: ${a.title || ''}`;
     case 'create_note': return `新建笔记: ${a.title || ''}`;
     case 'update_note': return a.append_body ? '追加内容到笔记' : '修改笔记';
@@ -584,28 +597,31 @@ function summarizeToolCall(name, args) {
     case 'delete_note': return '删除笔记';
     case 'delete_folder': return '删除笔记本';
     case 'manage_note_tags': return `标签操作 (${a.action || ''}: ${a.tag_name || ''})`;
+    case 'deepseek_web_search': return 'DeepSeek 联网搜索';
+    case 'deepseek_read_url': return 'DeepSeek 读取网页';
     default: return name;
   }
 }
 
-async function callDeepSeekApi({ apiKey, baseUrl, model, messages, thinkingMode, fetchFn }) {
+async function callDeepSeekApi({ apiKey, baseUrl, model, messages, thinkingMode, webSearch, fetchFn }) {
   const cleanBase = (baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
   const endpoint = cleanBase.endsWith('/chat/completions')
     ? cleanBase
     : `${cleanBase}/chat/completions`;
 
+  // DeepSeek API requires thinking mode enabled when combining deepseek_web_search with client tools
+  const effectiveThinking = Boolean(thinkingMode || webSearch);
+  const tools = webSearch
+    ? [...DEEPSEEK_WEB_TOOLS, ...TOOL_DEFINITIONS]
+    : TOOL_DEFINITIONS;
+
   const payload = {
     model: model || DEFAULT_MODEL,
     messages,
-    tools: TOOL_DEFINITIONS,
+    tools,
     tool_choice: 'auto',
+    thinking: { type: effectiveThinking ? 'enabled' : 'disabled' },
   };
-
-  if (thinkingMode) {
-    payload.thinking = { type: 'enabled' };
-  } else {
-    payload.thinking = { type: 'disabled' };
-  }
 
   const doFetch = fetchFn || fetch;
   const resp = await doFetch(endpoint, {
@@ -655,8 +671,12 @@ async function runAgentTurn({
     } catch (_) {}
   }
 
+  const webSearchHint = settings.webSearch
+    ? '\n[Web Search Status: ENABLED. You have active access to DeepSeek official web search tools (`deepseek_web_search` and `deepseek_read_url`). Use them proactively whenever the user asks to search the web or asks for up-to-date/external information.]'
+    : '\n[Web Search Status: DISABLED. You currently only have access to local Joplin note tools.]';
+
   const messages = [
-    { role: 'system', content: SYSTEM_PROMPT + currentNoteHint },
+    { role: 'system', content: SYSTEM_PROMPT + webSearchHint + currentNoteHint },
     ...history,
     { role: 'user', content: userText },
   ];
@@ -666,7 +686,13 @@ async function runAgentTurn({
   let finalReasoning = '';
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-    if (onStatus) onStatus(round === 0 ? 'DeepSeek 思考中...' : `DeepSeek 整理结果中 (第 ${round + 1} 轮)...`);
+    if (onStatus) {
+      if (round === 0) {
+        onStatus(settings.webSearch ? '🌐 联网思考中...' : (settings.thinkingMode ? '🧠 深度思考中...' : '🐋 鲸鱼娘思考中...'));
+      } else {
+        onStatus(`🐋 正在整理结果 (第 ${round + 1} 轮)...`);
+      }
+    }
 
     const data = await callDeepSeekApi({
       apiKey: settings.apiKey.trim(),
@@ -674,6 +700,7 @@ async function runAgentTurn({
       model: settings.model,
       messages,
       thinkingMode: settings.thinkingMode,
+      webSearch: settings.webSearch,
       fetchFn,
     });
 
@@ -689,6 +716,19 @@ async function runAgentTurn({
         : assistantMsg.reasoning_content;
     }
 
+    // Record server-side DeepSeek web search / read_url calls if present
+    if (Array.isArray(assistantMsg.server_tool_calls)) {
+      for (const stc of assistantMsg.server_tool_calls) {
+        const sName = stc.name || stc.type || 'deepseek_web_search';
+        toolTrace.push({
+          name: sName,
+          label: `🌐 ${summarizeToolCall(sName)}`,
+          ok: true,
+          requiresConfirmation: false,
+        });
+      }
+    }
+
     const toolCalls = Array.isArray(assistantMsg.tool_calls) ? assistantMsg.tool_calls : [];
 
     if (toolCalls.length === 0) {
@@ -696,7 +736,6 @@ async function runAgentTurn({
       break;
     }
 
-    // Preserve assistant message (including reasoning_content if present) for tool-call turn
     const turnMsg = {
       role: 'assistant',
       content: assistantMsg.content || '',
@@ -712,7 +751,7 @@ async function runAgentTurn({
       let parsedArgs = {};
       try {
         parsedArgs = tc.function && tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
-      } catch (e) {
+      } catch (_) {
         parsedArgs = {};
       }
 
@@ -758,12 +797,19 @@ function buildPanelHtml() {
   return `
 <div id="ds-root">
   <header class="ds-header">
-    <div class="ds-title-wrap">
-      <span class="ds-title">DeepSeek</span>
-      <span id="ds-model-badge" class="ds-badge">deepseek-flash</span>
+    <div class="ds-brand">
+      <img id="ds-mascot-hdr" class="ds-mascot ds-mascot-idle" src="${ICON_DATA_URI}" alt="Whale-Girl" />
+      <div class="ds-brand-text">
+        <div class="ds-title-row">
+          <span class="ds-title">DeepSeek</span>
+          <span id="ds-pet-state" class="ds-state-dot" title="状态">待命</span>
+        </div>
+        <div id="ds-current-note-label" class="ds-sub-note">当前笔记: 加载中...</div>
+      </div>
     </div>
     <div class="ds-actions">
-      <button id="ds-btn-new" class="ds-icon-btn" title="新对话">新对话</button>
+      <button id="ds-btn-refresh-note" class="ds-icon-btn" title="刷新当前笔记">↻</button>
+      <button id="ds-btn-new" class="ds-icon-btn" title="新对话">＋</button>
       <button id="ds-btn-settings" class="ds-icon-btn" title="设置">⚙️</button>
     </div>
   </header>
@@ -785,6 +831,7 @@ function buildPanelHtml() {
       <input id="ds-input-baseurl" type="text" placeholder="https://api.deepseek.com" />
     </div>
     <div class="ds-toggles">
+      <label class="ds-check"><input id="ds-chk-websearch" type="checkbox" /> 启用 DeepSeek 官方联网搜索 (自动开启思考)</label>
       <label class="ds-check"><input id="ds-chk-thinking" type="checkbox" /> 深度思考模式 (Thinking)</label>
       <label class="ds-check"><input id="ds-chk-context" type="checkbox" checked /> 自动附带当前笔记信息</label>
       <label class="ds-check"><input id="ds-chk-confirm-del" type="checkbox" checked /> 删除笔记前二次确认</label>
@@ -795,15 +842,11 @@ function buildPanelHtml() {
     </div>
   </section>
 
-  <div id="ds-context-bar" class="ds-context-bar">
-    <span id="ds-current-note-label">当前笔记: 加载中...</span>
-    <button id="ds-btn-refresh-note" class="ds-mini-btn">刷新</button>
-  </div>
-
   <main id="ds-messages" class="ds-messages">
     <div class="ds-welcome">
-      <div class="ds-welcome-title">你好！我是 DeepSeek 笔记助手</div>
-      <div class="ds-welcome-sub">支持直接查询、阅读、新建、修改、移动和删除你的 Joplin 笔记。</div>
+      <img class="ds-welcome-mascot" src="${ICON_DATA_URI}" alt="Whale-Girl" />
+      <div class="ds-welcome-title">你好！我是 Joplin 鲸鱼娘助手</div>
+      <div class="ds-welcome-sub">直连官方 DeepSeek API · 支持笔记增删查改、官方联网搜索、表格与公式渲染</div>
       <div class="ds-chips">
         <button class="ds-chip" data-prompt="帮我总结当前打开的这篇笔记的核心要点">总结当前笔记</button>
         <button class="ds-chip" data-prompt="帮我查看一下我的所有笔记本目录结构">查看笔记本目录</button>
@@ -812,11 +855,21 @@ function buildPanelHtml() {
     </div>
   </main>
 
-  <div id="ds-status-bar" class="ds-status hidden"></div>
+  <div id="ds-status-bar" class="ds-status hidden">
+    <span class="ds-status-pulse"></span>
+    <span id="ds-status-text"></span>
+  </div>
 
-  <footer class="ds-composer">
-    <textarea id="ds-input" rows="1" placeholder="输入问题或笔记指令，例如：帮我把这篇笔记整理成要点..."></textarea>
-    <button id="ds-btn-send" class="ds-send-btn">发送</button>
+  <footer class="ds-footer">
+    <div class="ds-pill-bar">
+      <button id="ds-pill-model" class="ds-pill" title="点击切换 Flash / Pro">⚡ Flash</button>
+      <button id="ds-pill-search" class="ds-pill" title="切换 DeepSeek 官方联网搜索">🌐 联网</button>
+      <button id="ds-pill-think" class="ds-pill" title="切换深度思考模式">🧠 思考</button>
+    </div>
+    <div class="ds-composer">
+      <textarea id="ds-input" rows="1" placeholder="输入问题或笔记指令..."></textarea>
+      <button id="ds-btn-send" class="ds-send-btn">发送</button>
+    </div>
   </footer>
 </div>
 `;
@@ -828,7 +881,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
       await joplin.settings.registerSection('deepseekAssistant', {
         label: 'DeepSeek Assistant',
         iconName: 'fas fa-robot',
-        description: '直接连接官方 DeepSeek API (默认 deepseek-flash)，让模型读写你的 Joplin 笔记。',
+        description: '直接连接官方 DeepSeek API (默认 deepseek-flash)，支持官方联网搜索与笔记读写。',
       });
 
       await joplin.settings.registerSettings({
@@ -862,6 +915,13 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           label: 'API Base URL',
           description: '默认为官方地址 https://api.deepseek.com',
         },
+        webSearch: {
+          value: false,
+          type: SETTING_TYPE.Bool,
+          section: 'deepseekAssistant',
+          public: true,
+          label: '启用 DeepSeek 官方联网搜索',
+        },
         thinkingMode: {
           value: false,
           type: SETTING_TYPE.Bool,
@@ -890,6 +950,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           apiKey: await joplin.settings.value('apiKey'),
           model: (await joplin.settings.value('model')) || DEFAULT_MODEL,
           baseUrl: (await joplin.settings.value('baseUrl')) || DEFAULT_BASE_URL,
+          webSearch: Boolean(await joplin.settings.value('webSearch')),
           thinkingMode: Boolean(await joplin.settings.value('thinkingMode')),
           includeCurrentNoteContext: Boolean(await joplin.settings.value('includeCurrentNoteContext')),
           confirmDelete: Boolean(await joplin.settings.value('confirmDelete')),
@@ -925,6 +986,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
               apiKeyMasked: settings.apiKey ? `${settings.apiKey.slice(0, 5)}...${settings.apiKey.slice(-4)}` : '',
               model: settings.model,
               baseUrl: settings.baseUrl,
+              webSearch: settings.webSearch,
               thinkingMode: settings.thinkingMode,
               includeCurrentNoteContext: settings.includeCurrentNoteContext,
               confirmDelete: settings.confirmDelete,
@@ -943,6 +1005,23 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           }
         }
 
+        if (message.type === 'quickToggle') {
+          const key = message.key;
+          if (key === 'model') {
+            const cur = await joplin.settings.value('model');
+            const next = cur === 'deepseek-v4-pro' ? 'deepseek-flash' : 'deepseek-v4-pro';
+            await joplin.settings.setValue('model', next);
+            return { ok: true, model: next };
+          }
+          if (key === 'webSearch' || key === 'thinkingMode') {
+            const cur = Boolean(await joplin.settings.value(key));
+            const next = !cur;
+            await joplin.settings.setValue(key, next);
+            return { ok: true, key, value: next };
+          }
+          return { ok: false };
+        }
+
         if (message.type === 'saveSettings') {
           const s = message.settings || {};
           if (typeof s.apiKey === 'string' && s.apiKey.trim().length > 0) {
@@ -953,6 +1032,9 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           }
           if (typeof s.baseUrl === 'string' && s.baseUrl.trim()) {
             await joplin.settings.setValue('baseUrl', s.baseUrl.trim());
+          }
+          if (typeof s.webSearch === 'boolean') {
+            await joplin.settings.setValue('webSearch', s.webSearch);
           }
           if (typeof s.thinkingMode === 'boolean') {
             await joplin.settings.setValue('thinkingMode', s.thinkingMode);
@@ -968,6 +1050,8 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
             ok: true,
             hasApiKey: Boolean(updated.apiKey && updated.apiKey.trim()),
             model: updated.model,
+            webSearch: updated.webSearch,
+            thinkingMode: updated.thinkingMode,
           };
         }
 
@@ -1013,7 +1097,6 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
         return null;
       });
 
-      // Notify panel when user switches notes
       try {
         await joplin.workspace.onNoteSelectionChange(async () => {
           try {
@@ -1026,7 +1109,6 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
         });
       } catch (_) {}
 
-      // Register toggle command & optional toolbar button
       try {
         await joplin.commands.register({
           name: 'deepseekAssistant.togglePanel',
@@ -1050,6 +1132,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     TOOL_DEFINITIONS,
+    DEEPSEEK_WEB_TOOLS,
     SYSTEM_PROMPT,
     executeJoplinTool,
     callDeepSeekApi,
