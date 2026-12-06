@@ -603,14 +603,18 @@ function summarizeToolCall(name, args) {
   }
 }
 
-async function callDeepSeekApi({ apiKey, baseUrl, model, messages, thinkingMode, webSearch, fetchFn }) {
+async function callDeepSeekApi({ apiKey, baseUrl, model, messages, reasoningEffort, thinkingMode, webSearch, fetchFn }) {
   const cleanBase = (baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
   const endpoint = cleanBase.endsWith('/chat/completions')
     ? cleanBase
     : `${cleanBase}/chat/completions`;
 
+  let effort = reasoningEffort || (thinkingMode === false ? 'none' : 'medium');
   // DeepSeek API requires thinking mode enabled when combining deepseek_web_search with client tools
-  const effectiveThinking = Boolean(thinkingMode || webSearch);
+  if (webSearch && effort === 'none') {
+    effort = 'medium';
+  }
+  const effectiveThinking = effort !== 'none';
   const tools = webSearch
     ? [...DEEPSEEK_WEB_TOOLS, ...TOOL_DEFINITIONS]
     : TOOL_DEFINITIONS;
@@ -621,6 +625,7 @@ async function callDeepSeekApi({ apiKey, baseUrl, model, messages, thinkingMode,
     tools,
     tool_choice: 'auto',
     thinking: { type: effectiveThinking ? 'enabled' : 'disabled' },
+    reasoning_effort: effort,
   };
 
   const doFetch = fetchFn || fetch;
@@ -687,8 +692,9 @@ async function runAgentTurn({
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     if (onStatus) {
+      const effort = settings.reasoningEffort || 'medium';
       if (round === 0) {
-        onStatus(settings.webSearch ? '联网思考中…' : (settings.thinkingMode ? '深度思考中…' : '思考中…'));
+        onStatus(settings.webSearch ? '联网思考中…' : (effort !== 'none' ? '深度思考中…' : '思考中…'));
       } else {
         onStatus(`整理结果中 (第 ${round + 1} 轮)…`);
       }
@@ -699,6 +705,7 @@ async function runAgentTurn({
       baseUrl: settings.baseUrl,
       model: settings.model,
       messages,
+      reasoningEffort: settings.reasoningEffort,
       thinkingMode: settings.thinkingMode,
       webSearch: settings.webSearch,
       fetchFn,
@@ -855,13 +862,24 @@ function buildPanelHtml() {
         </select>
       </div>
     </div>
-    <div class="ds-field">
-      <label for="ds-input-baseurl">API Base URL</label>
-      <input id="ds-input-baseurl" type="text" placeholder="https://api.deepseek.com" />
+    <div class="ds-field-row">
+      <div class="ds-field" style="flex:1;">
+        <label for="ds-select-effort">思考强度 (reasoning_effort)</label>
+        <select id="ds-select-effort">
+          <option value="none">关闭 (none)</option>
+          <option value="low">低 (low)</option>
+          <option value="medium" selected>中 (medium · 默认)</option>
+          <option value="high">高 (high)</option>
+          <option value="max">极限 (max)</option>
+        </select>
+      </div>
+      <div class="ds-field" style="flex:1;">
+        <label for="ds-input-baseurl">API Base URL</label>
+        <input id="ds-input-baseurl" type="text" placeholder="https://api.deepseek.com" />
+      </div>
     </div>
     <div class="ds-toggles">
       <label class="ds-check"><input id="ds-chk-websearch" type="checkbox" /> 启用 DeepSeek 官方联网搜索</label>
-      <label class="ds-check"><input id="ds-chk-thinking" type="checkbox" checked /> 深度思考模式 (Thinking · 默认开启)</label>
       <label class="ds-check"><input id="ds-chk-context" type="checkbox" checked /> 自动附带当前笔记上下文</label>
       <label class="ds-check"><input id="ds-chk-confirm-del" type="checkbox" checked /> 删除笔记前二次确认</label>
     </div>
@@ -896,8 +914,8 @@ function buildPanelHtml() {
       </button>
       <button id="ds-pill-think" class="ds-tray-item" type="button">
         <span class="ds-tray-ico">✦</span>
-        <span class="ds-tray-txt">深度思考模式</span>
-        <span id="ds-tray-think-state" class="ds-tray-badge">关</span>
+        <span class="ds-tray-txt">思考强度 (点击切换)</span>
+        <span id="ds-tray-think-state" class="ds-tray-badge on">中</span>
       </button>
       <button id="ds-tray-settings" class="ds-tray-item" type="button">
         <span class="ds-tray-ico">⚙</span>
@@ -978,12 +996,21 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           public: true,
           label: '启用 DeepSeek 官方联网搜索',
         },
-        thinkingMode: {
-          value: true,
-          type: SETTING_TYPE.Bool,
+        reasoningEffort: {
+          value: 'medium',
+          type: SETTING_TYPE.String,
           section: 'deepseekAssistant',
           public: true,
-          label: '启用深度思考模式 (Thinking · 默认开启)',
+          isEnum: true,
+          options: {
+            none: '关闭 (none)',
+            low: '低 (low)',
+            medium: '中 (medium · 默认)',
+            high: '高 (high)',
+            max: '极限 (max)',
+          },
+          label: '思考强度等级 (reasoning_effort)',
+          description: 'DeepSeek 官方思考强度：none / low / medium / high / max（注：DeepSeek 服务端会将 medium 映射至 high 档，low 为轻量思考，max 为极限深度思考）。',
         },
         includeCurrentNoteContext: {
           value: true,
@@ -1020,7 +1047,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           model: (await joplin.settings.value('model')) || DEFAULT_MODEL,
           baseUrl: (await joplin.settings.value('baseUrl')) || DEFAULT_BASE_URL,
           webSearch: Boolean(await joplin.settings.value('webSearch')),
-          thinkingMode: Boolean(await joplin.settings.value('thinkingMode')),
+          reasoningEffort: (await joplin.settings.value('reasoningEffort')) || 'medium',
           includeCurrentNoteContext: Boolean(await joplin.settings.value('includeCurrentNoteContext')),
           confirmDelete: Boolean(await joplin.settings.value('confirmDelete')),
           themeMode: (await joplin.settings.value('themeMode')) || 'auto',
@@ -1057,7 +1084,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
               model: settings.model,
               baseUrl: settings.baseUrl,
               webSearch: settings.webSearch,
-              thinkingMode: settings.thinkingMode,
+              reasoningEffort: settings.reasoningEffort,
               includeCurrentNoteContext: settings.includeCurrentNoteContext,
               confirmDelete: settings.confirmDelete,
               themeMode: settings.themeMode,
@@ -1084,10 +1111,17 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
             await joplin.settings.setValue('model', next);
             return { ok: true, model: next };
           }
-          if (key === 'webSearch' || key === 'thinkingMode') {
-            const cur = Boolean(await joplin.settings.value(key));
+          if (key === 'webSearch') {
+            const cur = Boolean(await joplin.settings.value('webSearch'));
             const next = !cur;
-            await joplin.settings.setValue(key, next);
+            await joplin.settings.setValue('webSearch', next);
+            return { ok: true, key, value: next };
+          }
+          if (key === 'reasoningEffort') {
+            const order = ['medium', 'high', 'max', 'low', 'none'];
+            const cur = (await joplin.settings.value('reasoningEffort')) || 'medium';
+            const next = order[(order.indexOf(cur) + 1) % order.length];
+            await joplin.settings.setValue('reasoningEffort', next);
             return { ok: true, key, value: next };
           }
           return { ok: false };
@@ -1107,8 +1141,8 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           if (typeof s.webSearch === 'boolean') {
             await joplin.settings.setValue('webSearch', s.webSearch);
           }
-          if (typeof s.thinkingMode === 'boolean') {
-            await joplin.settings.setValue('thinkingMode', s.thinkingMode);
+          if (typeof s.reasoningEffort === 'string' && s.reasoningEffort.trim()) {
+            await joplin.settings.setValue('reasoningEffort', s.reasoningEffort.trim());
           }
           if (typeof s.includeCurrentNoteContext === 'boolean') {
             await joplin.settings.setValue('includeCurrentNoteContext', s.includeCurrentNoteContext);
@@ -1125,7 +1159,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
             hasApiKey: Boolean(updated.apiKey && updated.apiKey.trim()),
             model: updated.model,
             webSearch: updated.webSearch,
-            thinkingMode: updated.thinkingMode,
+            reasoningEffort: updated.reasoningEffort,
             themeMode: updated.themeMode,
           };
         }

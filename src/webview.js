@@ -10,8 +10,15 @@
   let currentSettings = {
     model: 'deepseek-flash',
     webSearch: false,
-    thinkingMode: true,
+    reasoningEffort: 'medium',
     themeMode: 'auto',
+  };
+  const EFFORT_LABELS = {
+    none: '关',
+    low: '低',
+    medium: '中',
+    high: '高',
+    max: '极限',
   };
   const codeStore = [];
   const replyStore = [];
@@ -434,8 +441,16 @@
 
   function syncModeIndicators() {
     const isPro = currentSettings.model === 'deepseek-v4-pro';
+    const eff = currentSettings.webSearch && currentSettings.reasoningEffort === 'none'
+      ? 'medium'
+      : (currentSettings.reasoningEffort || 'medium');
+    const effTxt = EFFORT_LABELS[eff] || '中';
+
     const lbl = $('ds-model-label');
-    if (lbl) lbl.textContent = isPro ? 'V4 Pro' : 'Flash';
+    if (lbl) {
+      const baseName = isPro ? 'V4 Pro' : 'Flash';
+      lbl.textContent = eff === 'none' ? baseName : `${baseName} · ${effTxt}`;
+    }
 
     const sBadge = $('ds-tray-search-state');
     if (sBadge) {
@@ -443,17 +458,15 @@
       sBadge.classList.toggle('on', Boolean(currentSettings.webSearch));
     }
     const tBadge = $('ds-tray-think-state');
-    const effThink = Boolean(currentSettings.thinkingMode || currentSettings.webSearch);
     if (tBadge) {
-      tBadge.textContent = effThink ? '开' : '关';
-      tBadge.classList.toggle('on', effThink);
+      tBadge.textContent = effTxt;
+      tBadge.classList.toggle('on', eff !== 'none');
     }
 
     const strip = $('ds-mode-strip');
     if (strip) {
       const chips = [];
       if (currentSettings.webSearch) chips.push('<span class="ds-mode-chip">🌐 联网已开启</span>');
-      if (currentSettings.thinkingMode && !currentSettings.webSearch) chips.push('<span class="ds-mode-chip">✦ 深度思考</span>');
       if (chips.length > 0 && !isSending) {
         strip.innerHTML = chips.join('');
         strip.classList.remove('hidden');
@@ -620,7 +633,7 @@
         model: $('ds-select-model').value,
         baseUrl: $('ds-input-baseurl').value.trim() || 'https://api.deepseek.com',
         webSearch: $('ds-chk-websearch').checked,
-        thinkingMode: $('ds-chk-thinking').checked,
+        reasoningEffort: $('ds-select-effort').value,
         includeCurrentNoteContext: $('ds-chk-context').checked,
         confirmDelete: $('ds-chk-confirm-del').checked,
         themeMode: $('ds-select-theme').value,
@@ -629,7 +642,7 @@
       if (resp && resp.ok) {
         currentSettings.model = resp.model || 'deepseek-flash';
         currentSettings.webSearch = Boolean(resp.webSearch);
-        currentSettings.thinkingMode = Boolean(resp.thinkingMode);
+        currentSettings.reasoningEffort = resp.reasoningEffort || 'medium';
         currentSettings.themeMode = resp.themeMode || 'auto';
         applyTheme(currentSettings.themeMode);
         syncModeIndicators();
@@ -659,10 +672,10 @@
     });
 
     $('ds-pill-think').addEventListener('click', async () => {
-      const res = await webviewApi.postMessage({ type: 'quickToggle', key: 'thinkingMode' });
+      const res = await webviewApi.postMessage({ type: 'quickToggle', key: 'reasoningEffort' });
       if (res && res.ok) {
-        currentSettings.thinkingMode = Boolean(res.value);
-        $('ds-chk-thinking').checked = currentSettings.thinkingMode;
+        currentSettings.reasoningEffort = res.value || 'medium';
+        $('ds-select-effort').value = currentSettings.reasoningEffort;
         syncModeIndicators();
       }
     });
@@ -753,13 +766,13 @@
         const s = data.settings;
         currentSettings.model = s.model || 'deepseek-flash';
         currentSettings.webSearch = Boolean(s.webSearch);
-        currentSettings.thinkingMode = Boolean(s.thinkingMode);
+        currentSettings.reasoningEffort = s.reasoningEffort || 'medium';
         currentSettings.themeMode = s.themeMode || 'auto';
         $('ds-select-model').value = currentSettings.model;
+        $('ds-select-effort').value = currentSettings.reasoningEffort;
         $('ds-select-theme').value = currentSettings.themeMode;
         $('ds-input-baseurl').value = s.baseUrl || 'https://api.deepseek.com';
         $('ds-chk-websearch').checked = currentSettings.webSearch;
-        $('ds-chk-thinking').checked = currentSettings.thinkingMode;
         $('ds-chk-context').checked = Boolean(s.includeCurrentNoteContext);
         $('ds-chk-confirm-del').checked = Boolean(s.confirmDelete);
         applyTheme(currentSettings.themeMode);
