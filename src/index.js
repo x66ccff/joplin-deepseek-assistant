@@ -688,9 +688,9 @@ async function runAgentTurn({
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     if (onStatus) {
       if (round === 0) {
-        onStatus(settings.webSearch ? '🌐 联网思考中...' : (settings.thinkingMode ? '🧠 深度思考中...' : '🐋 鲸鱼娘思考中...'));
+        onStatus(settings.webSearch ? '联网思考中…' : (settings.thinkingMode ? '深度思考中…' : '思考中…'));
       } else {
-        onStatus(`🐋 正在整理结果 (第 ${round + 1} 轮)...`);
+        onStatus(`整理结果中 (第 ${round + 1} 轮)…`);
       }
     }
 
@@ -756,7 +756,7 @@ async function runAgentTurn({
       }
 
       const label = summarizeToolCall(fnName, parsedArgs);
-      if (onStatus) onStatus(`🔧 ${label}...`);
+      if (onStatus) onStatus(`${label}…`);
 
       let toolResult;
       try {
@@ -795,45 +795,74 @@ async function runAgentTurn({
 
 function buildPanelHtml() {
   return `
-<div id="ds-root">
+<div id="ds-root" class="ds-theme-light">
+  <!-- Floating Chrome-Glass Top Bar (dsh-go style: no solid banner) -->
   <header class="ds-header">
-    <div class="ds-brand">
-      <img id="ds-mascot-hdr" class="ds-mascot ds-mascot-idle" src="${ICON_DATA_URI}" alt="Whale-Girl" />
-      <div class="ds-brand-text">
-        <div class="ds-title-row">
-          <span class="ds-title">DeepSeek</span>
-          <span id="ds-pet-state" class="ds-state-dot" title="状态">待命</span>
-        </div>
-        <div id="ds-current-note-label" class="ds-sub-note">当前笔记: 加载中...</div>
-      </div>
-    </div>
-    <div class="ds-actions">
-      <button id="ds-btn-refresh-note" class="ds-icon-btn" title="刷新当前笔记">↻</button>
-      <button id="ds-btn-new" class="ds-icon-btn" title="新对话">＋</button>
-      <button id="ds-btn-settings" class="ds-icon-btn" title="设置">⚙️</button>
-    </div>
+    <button id="ds-btn-settings" class="ds-glass-circle" title="设置" aria-label="设置">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="17" x2="18" y2="17"/></svg>
+    </button>
+
+    <button id="ds-btn-refresh-note" class="ds-glass-pill ds-title-pill" title="点击刷新当前笔记">
+      <span id="ds-current-note-label" class="ds-title-main">DeepSeek 鲸鱼娘</span>
+      <span class="ds-title-sub">
+        <span id="ds-status-dot" class="ds-dot ds-dot-ready"></span>
+        <span id="ds-pet-state">就绪</span>
+      </span>
+    </button>
+
+    <button id="ds-pill-model" class="ds-glass-pill ds-model-pill" title="点击切换 Flash / V4 Pro">
+      <span class="ds-spark">✦</span>
+      <span id="ds-model-label">Flash</span>
+      <span class="ds-chev">⌄</span>
+    </button>
+
+    <button id="ds-btn-new" class="ds-glass-circle" title="新对话" aria-label="新对话">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    </button>
   </header>
 
-  <section id="ds-settings-drawer" class="ds-settings hidden">
+  <!-- Floating Glass Settings Sheet -->
+  <section id="ds-settings-drawer" class="ds-sheet hidden">
+    <div class="ds-sheet-head">
+      <div class="ds-sheet-title-wrap">
+        <img class="ds-sheet-mascot" src="${ICON_DATA_URI}" alt="Whale-Girl" />
+        <div>
+          <div class="ds-sheet-title">DeepSeek 鲸鱼娘设置</div>
+          <div class="ds-sheet-sub">直连官方 API · 零第三方依赖</div>
+        </div>
+      </div>
+      <button id="ds-btn-close-settings" class="ds-sheet-close" title="关闭">✕</button>
+    </div>
+
     <div class="ds-field">
       <label for="ds-input-key">DeepSeek API Key</label>
       <input id="ds-input-key" type="password" placeholder="sk-..." autocomplete="off" />
     </div>
-    <div class="ds-field">
-      <label for="ds-select-model">模型 (默认 Flash)</label>
-      <select id="ds-select-model">
-        <option value="deepseek-flash">deepseek-flash (V4.1 Flash · 默认快速)</option>
-        <option value="deepseek-v4-pro">deepseek-v4-pro (V4 Pro · 深度推理)</option>
-      </select>
+    <div class="ds-field-row">
+      <div class="ds-field" style="flex:1;">
+        <label for="ds-select-model">默认模型</label>
+        <select id="ds-select-model">
+          <option value="deepseek-flash">deepseek-flash (V4.1 Flash)</option>
+          <option value="deepseek-v4-pro">deepseek-v4-pro (V4 Pro)</option>
+        </select>
+      </div>
+      <div class="ds-field" style="flex:1;">
+        <label for="ds-select-theme">界面主题</label>
+        <select id="ds-select-theme">
+          <option value="auto">跟随 Joplin</option>
+          <option value="light">晨雾蓝 (浅色)</option>
+          <option value="dark">深海石板 (深色)</option>
+        </select>
+      </div>
     </div>
     <div class="ds-field">
-      <label for="ds-input-baseurl">API Base URL (官方默认无需修改)</label>
+      <label for="ds-input-baseurl">API Base URL</label>
       <input id="ds-input-baseurl" type="text" placeholder="https://api.deepseek.com" />
     </div>
     <div class="ds-toggles">
-      <label class="ds-check"><input id="ds-chk-websearch" type="checkbox" /> 启用 DeepSeek 官方联网搜索 (自动开启思考)</label>
-      <label class="ds-check"><input id="ds-chk-thinking" type="checkbox" /> 深度思考模式 (Thinking)</label>
-      <label class="ds-check"><input id="ds-chk-context" type="checkbox" checked /> 自动附带当前笔记信息</label>
+      <label class="ds-check"><input id="ds-chk-websearch" type="checkbox" /> 启用 DeepSeek 官方联网搜索</label>
+      <label class="ds-check"><input id="ds-chk-thinking" type="checkbox" checked /> 深度思考模式 (Thinking · 默认开启)</label>
+      <label class="ds-check"><input id="ds-chk-context" type="checkbox" checked /> 自动附带当前笔记上下文</label>
       <label class="ds-check"><input id="ds-chk-confirm-del" type="checkbox" checked /> 删除笔记前二次确认</label>
     </div>
     <div class="ds-settings-footer">
@@ -842,11 +871,12 @@ function buildPanelHtml() {
     </div>
   </section>
 
+  <!-- Editorial Chat Transcript -->
   <main id="ds-messages" class="ds-messages">
     <div class="ds-welcome">
-      <img class="ds-welcome-mascot" src="${ICON_DATA_URI}" alt="Whale-Girl" />
-      <div class="ds-welcome-title">你好！我是 Joplin 鲸鱼娘助手</div>
-      <div class="ds-welcome-sub">直连官方 DeepSeek API · 支持笔记增删查改、官方联网搜索、表格与公式渲染</div>
+      <img id="ds-welcome-mascot" class="ds-welcome-mascot" src="${ICON_DATA_URI}" alt="Whale-Girl" />
+      <div class="ds-welcome-title">今天想整理哪篇笔记？</div>
+      <div class="ds-welcome-sub">支持笔记增删查改 · DeepSeek 官方联网搜索 · 表格与数学公式</div>
       <div class="ds-chips">
         <button class="ds-chip" data-prompt="帮我总结当前打开的这篇笔记的核心要点">总结当前笔记</button>
         <button class="ds-chip" data-prompt="帮我查看一下我的所有笔记本目录结构">查看笔记本目录</button>
@@ -855,20 +885,46 @@ function buildPanelHtml() {
     </div>
   </main>
 
-  <div id="ds-status-bar" class="ds-status hidden">
-    <span class="ds-status-pulse"></span>
-    <span id="ds-status-text"></span>
-  </div>
-
-  <footer class="ds-footer">
-    <div class="ds-pill-bar">
-      <button id="ds-pill-model" class="ds-pill" title="点击切换 Flash / Pro">⚡ Flash</button>
-      <button id="ds-pill-search" class="ds-pill" title="切换 DeepSeek 官方联网搜索">🌐 联网</button>
-      <button id="ds-pill-think" class="ds-pill" title="切换深度思考模式">🧠 思考</button>
+  <!-- Bottom Floating Dock Stack + Concentric 56px Pill Composer (dsh-go style) -->
+  <footer class="ds-bottom">
+    <!-- Quick Options Tray (opens when tapping +) -->
+    <div id="ds-tray" class="ds-tray hidden">
+      <button id="ds-pill-search" class="ds-tray-item" type="button">
+        <span class="ds-tray-ico">🌐</span>
+        <span class="ds-tray-txt">官方联网搜索</span>
+        <span id="ds-tray-search-state" class="ds-tray-badge">关</span>
+      </button>
+      <button id="ds-pill-think" class="ds-tray-item" type="button">
+        <span class="ds-tray-ico">✦</span>
+        <span class="ds-tray-txt">深度思考模式</span>
+        <span id="ds-tray-think-state" class="ds-tray-badge">关</span>
+      </button>
+      <button id="ds-tray-settings" class="ds-tray-item" type="button">
+        <span class="ds-tray-ico">⚙</span>
+        <span class="ds-tray-txt">API Key 与主题设置</span>
+        <span class="ds-tray-badge">›</span>
+      </button>
     </div>
-    <div class="ds-composer">
-      <textarea id="ds-input" rows="1" placeholder="输入问题或笔记指令..."></textarea>
-      <button id="ds-btn-send" class="ds-send-btn">发送</button>
+
+    <!-- Active Mode / Live Activity 36px Dock Pill -->
+    <div id="ds-dock-pill" class="ds-dock-pill hidden">
+      <img id="ds-dock-mascot" class="ds-dock-mascot" src="${ICON_DATA_URI}" alt="" />
+      <span id="ds-status-text" class="ds-dock-text">思考中…</span>
+      <span id="ds-dock-timer" class="ds-dock-timer">0:00</span>
+    </div>
+
+    <!-- Subtle active capability chips when idle & webSearch/thinking enabled -->
+    <div id="ds-mode-strip" class="ds-mode-strip hidden"></div>
+
+    <!-- Concentric 56px Floating Chrome-Glass Pill Composer -->
+    <div class="ds-composer-pill">
+      <button id="ds-btn-plus" class="ds-comp-btn ds-comp-plus" type="button" title="快捷开关" aria-label="快捷开关">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <textarea id="ds-input" rows="1" placeholder="给鲸鱼娘发消息…"></textarea>
+      <button id="ds-btn-send" class="ds-comp-btn ds-comp-send" type="button" title="发送" aria-label="发送" disabled>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>
+      </button>
     </div>
   </footer>
 </div>
@@ -923,11 +979,11 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           label: '启用 DeepSeek 官方联网搜索',
         },
         thinkingMode: {
-          value: false,
+          value: true,
           type: SETTING_TYPE.Bool,
           section: 'deepseekAssistant',
           public: true,
-          label: '启用深度思考模式 (Thinking)',
+          label: '启用深度思考模式 (Thinking · 默认开启)',
         },
         includeCurrentNoteContext: {
           value: true,
@@ -943,6 +999,19 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           public: true,
           label: '删除笔记或笔记本前要求确认',
         },
+        themeMode: {
+          value: 'auto',
+          type: SETTING_TYPE.String,
+          section: 'deepseekAssistant',
+          public: true,
+          isEnum: true,
+          options: {
+            auto: '跟随 Joplin 自动切换',
+            light: '晨雾蓝 (Mist Light)',
+            dark: '深海石板 (Deep Slate Dark)',
+          },
+          label: '界面主题',
+        },
       });
 
       async function loadSettings() {
@@ -954,6 +1023,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           thinkingMode: Boolean(await joplin.settings.value('thinkingMode')),
           includeCurrentNoteContext: Boolean(await joplin.settings.value('includeCurrentNoteContext')),
           confirmDelete: Boolean(await joplin.settings.value('confirmDelete')),
+          themeMode: (await joplin.settings.value('themeMode')) || 'auto',
         };
       }
 
@@ -990,6 +1060,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
               thinkingMode: settings.thinkingMode,
               includeCurrentNoteContext: settings.includeCurrentNoteContext,
               confirmDelete: settings.confirmDelete,
+              themeMode: settings.themeMode,
             },
             currentNote,
             history: chatHistory,
@@ -1045,6 +1116,9 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           if (typeof s.confirmDelete === 'boolean') {
             await joplin.settings.setValue('confirmDelete', s.confirmDelete);
           }
+          if (typeof s.themeMode === 'string' && s.themeMode.trim()) {
+            await joplin.settings.setValue('themeMode', s.themeMode.trim());
+          }
           const updated = await loadSettings();
           return {
             ok: true,
@@ -1052,6 +1126,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
             model: updated.model,
             webSearch: updated.webSearch,
             thinkingMode: updated.thinkingMode,
+            themeMode: updated.themeMode,
           };
         }
 
@@ -1065,6 +1140,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           if (!userText) return { error: '请输入内容。' };
 
           try {
+            const startedAt = Date.now();
             const settings = await loadSettings();
             const result = await runAgentTurn({
               joplinApi: joplin,
@@ -1085,6 +1161,8 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
               reply: result.reply,
               reasoning: result.reasoning,
               toolTrace: result.toolTrace,
+              model: settings.model,
+              elapsedMs: Date.now() - startedAt,
             };
           } catch (err) {
             return {

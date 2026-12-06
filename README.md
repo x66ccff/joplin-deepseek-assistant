@@ -9,11 +9,13 @@
   <strong>零第三方运行时依赖、纯明文源码、极易审计</strong>，直连官方 DeepSeek API（默认 <code>deepseek-flash</code>），支持 <strong>DeepSeek 官方联网搜索</strong> 与完整笔记 <strong>增删查改</strong>。
 </p>
 
-## v1.1.0 核心特性
+## v1.2.0 核心特性
 
-- **开箱即用**：只需填写官方 DeepSeek API Key，默认使用 `deepseek-flash`，输入框上方一键切换 `⚡ Flash / ✨ V4 Pro`、`🌐 联网`、`🧠 思考`。
-- **DeepSeek 官方联网搜索**：原生接入官方 `deepseek_web_search` 与 `deepseek_read_url`（开启联网时自动配合深度思考模式与本地笔记工具协同工作）。
-- **8-bit 鲸鱼娘陪伴前端（参考 `dsh-go` 风格）**：内置 8-bit 像素鲸鱼娘头像与动态工作状态指示（待命 / 思考中 / 联网中 / 工具调用），原生适配手机小屏与暗色/浅色主题。
+- **开箱即用**：只需填写官方 DeepSeek API Key，默认使用 `deepseek-flash` 且**默认开启深度思考模式（Thinking）**；顶栏一键切换 `✦ Flash / V4 Pro`，左下角 `+` 悬浮托盘一键开关 `🌐 联网` 与 `✦ 深度思考`。
+- **真实 `dsh-Go` 雾蓝玻璃（Mist Glass）UI**：
+  - 浅色 **晨雾蓝**（`#EBF1FE → #F6F7FC`）与深色 **深海石板**（`#1D222C → #1B1C23`）双主题，自动跟随 Joplin 亮暗色或手动切换。
+  - 无整条色带的悬浮毛玻璃顶栏、56px 同心圆角悬浮输入条、36px 8-bit 像素鲸鱼娘实时活动计时胶囊，以及无边框编辑部级消息排版与回合脚注。
+- **DeepSeek 官方联网搜索**：原生接入官方 `deepseek_web_search` 与 `deepseek_read_url`，与本地 Joplin 笔记工具无缝协同。
 - **富文本与学术渲染**：
   - 完整 **Markdown 表格** 渲染（支持对齐与移动端横向滚动）
   - **代码块一键复制**（兼容 Android WebView 剪贴板回退）
