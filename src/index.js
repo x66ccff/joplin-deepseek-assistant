@@ -30,15 +30,16 @@ const ICON_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAD0AAAA9CAY
 
 const SYSTEM_PROMPT = [
   'You are DeepSeek Assistant (鲸鱼娘), an AI companion embedded directly inside the user\'s Joplin note-taking app.',
-  'You have tools to browse notebooks, search notes, read notes, create notes/notebooks, edit/append notes, move notes, manage tags, and delete notes/notebooks.',
+  'You have tools to browse notebooks, search notes, read notes, inspect note attachments (images via vision, .drawio/XML/code/text files, and PDF text), create notes/notebooks, edit/append notes, move notes, manage tags, and delete notes/notebooks.',
   'When web search is enabled, you may also search the internet and read web pages via DeepSeek\'s official search tools.',
   'Strict Guidelines:',
   '1. Reply concisely, warmly, and clearly in the same language as the user (Chinese by default if the user writes Chinese).',
   '2. Before modifying or creating a note when unsure, search or inspect existing notebooks/notes first to avoid duplicates.',
-  '3. When adding content to an existing note without rewriting it, prefer update_note with append_body instead of replacing the entire body.',
-  '4. 所有数学公式必须严格使用美元符号包裹：行内公式使用 $...$，独立公式块使用 $$...$$；严禁使用 \\(...\\) 或 \\[...\\]。',
-  '5. Never delete a note or notebook without explicit user confirmation when confirm_delete protection is active.',
-  '6. When referencing notes you found or modified, mention their title (and notebook if helpful).',
+  '3. When a note contains images (![...](:/resource_id)) or file attachments ([...](:/resource_id) like .drawio, .pdf, .txt, .json, .csv), proactively call read_attachment(resource_id) to view the image or read the file content directly!',
+  '4. When adding content to an existing note without rewriting it, prefer update_note with append_body instead of replacing the entire body.',
+  '5. 所有数学公式必须严格使用美元符号包裹：行内公式使用 $...$，独立公式块使用 $$...$$；严禁使用 \\(...\\) 或 \\[...\\]。',
+  '6. Never delete a note or notebook without explicit user confirmation when confirm_delete protection is active.',
+  '7. When referencing notes you found or modified, mention their title (and notebook if helpful).',
 ].join('\n');
 
 const TOOL_DEFINITIONS = [
@@ -227,6 +228,36 @@ const TOOL_DEFINITIONS = [
   {
     type: 'function',
     function: {
+      name: 'list_note_attachments',
+      description: 'List all image and file attachments (resources) linked to a specific Joplin note, including resource_id, filename, mime type, and size.',
+      parameters: {
+        type: 'object',
+        properties: {
+          note_id: { type: 'string', description: 'The Joplin note ID.' },
+        },
+        required: ['note_id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_attachment',
+      description: 'Read a Joplin attachment/resource by resource_id. Supports images (PNG/JPG/WebP/GIF — injected directly for vision inspection), text/XML/diagram files (.drawio, .svg, .md, .txt, .json, .csv, .py, etc.), and PDF files (uses Joplin OCR text or built-in PDF text extraction).',
+      parameters: {
+        type: 'object',
+        properties: {
+          resource_id: { type: 'string', description: 'The 32-character Joplin resource ID (from :/resource_id links or list_note_attachments).' },
+          offset: { type: 'integer', description: 'Optional character offset for long text/PDF attachments (default 0).' },
+          max_chars: { type: 'integer', description: 'Optional max characters to read for text/PDF attachments (default 30000).' },
+        },
+        required: ['resource_id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'manage_note_tags',
       description: 'List, add, or remove tags on a note.',
       parameters: {
@@ -310,8 +341,176 @@ function formatTime(ms) {
   }
 }
 
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_TEXT_FILE_BYTES = 4 * 1024 * 1024;
+const TEXT_EXTENSIONS = new Set([
+  'txt', 'md', 'markdown', 'drawio', 'xml', 'svg', 'json', 'jsonl', 'csv', 'tsv',
+  'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'log', 'html', 'htm', 'css',
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'sh', 'bash', 'sql', 'tex',
+  'c', 'cc', 'cpp', 'h', 'hpp', 'java', 'go', 'rs', 'rb', 'php', 'dart', 'kt',
+]);
+
+function toUint8Array(raw) {
+  if (!raw) return null;
+  if (raw instanceof Uint8Array) return raw;
+  if (typeof ArrayBuffer !== 'undefined' && raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  if (raw.body) return toUint8Array(raw.body);
+  if (raw.data && Array.isArray(raw.data)) return new Uint8Array(raw.data);
+  if (typeof raw === 'string') {
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i) & 0xff;
+    return out;
+  }
+  return null;
+}
+
+function uint8ToBase64(bytes) {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const trip = (b0 << 16) | (b1 << 8) | b2;
+    out += chars[(trip >> 18) & 63];
+    out += chars[(trip >> 12) & 63];
+    out += i + 1 < bytes.length ? chars[(trip >> 6) & 63] : '=';
+    out += i + 2 < bytes.length ? chars[trip & 63] : '=';
+  }
+  return out;
+}
+
+function bytesToLatin1(bytes) {
+  let out = '';
+  const chunk = 8192;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    out += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return out;
+}
+
+async function inflateBytes(compressed) {
+  if (typeof DecompressionStream !== 'undefined') {
+    for (const fmt of ['deflate', 'deflate-raw']) {
+      try {
+        const ds = new DecompressionStream(fmt);
+        const writer = ds.writable.getWriter();
+        writer.write(compressed);
+        writer.close();
+        const reader = ds.readable.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          total += value.length;
+        }
+        const merged = new Uint8Array(total);
+        let pos = 0;
+        for (const c of chunks) { merged.set(c, pos); pos += c.length; }
+        return merged;
+      } catch (_) {}
+    }
+  }
+  return null;
+}
+
+function extractPdfStringsFromStream(text) {
+  const parts = [];
+  const btRegex = /BT([\s\S]*?)ET/g;
+  let m;
+  while ((m = btRegex.exec(text)) !== null) {
+    const block = m[1];
+    // Literal strings (...)
+    const litRe = /\(([^()\\]*(?:\\.[^()\\]*)*)\)/g;
+    let lm;
+    while ((lm = litRe.exec(block)) !== null) {
+      const s = lm[1]
+        .replace(/\\n/g, '\n')
+        .replace(/\\r/g, '\r')
+        .replace(/\\t/g, '\t')
+        .replace(/\\\(/g, '(')
+        .replace(/\\\)/g, ')')
+        .replace(/\\\\/g, '\\');
+      if (s.trim()) parts.push(s);
+    }
+    // Hex UTF-16BE strings <FEFF...>
+    const hexRe = /<([0-9A-Fa-f]{4,})>/g;
+    let hm;
+    while ((hm = hexRe.exec(block)) !== null) {
+      const hex = hm[1];
+      if (hex.toUpperCase().startsWith('FEFF') && hex.length % 4 === 0) {
+        let u = '';
+        for (let i = 4; i < hex.length; i += 4) {
+          u += String.fromCharCode(parseInt(hex.slice(i, i + 4), 16));
+        }
+        if (u.trim()) parts.push(u);
+      }
+    }
+  }
+  return parts.join(' ');
+}
+
+async function extractPdfTextFallback(pdfBytes) {
+  const raw = bytesToLatin1(pdfBytes);
+  const chunks = [];
+  const direct = extractPdfStringsFromStream(raw);
+  if (direct.trim()) chunks.push(direct);
+
+  // Decompress FlateDecode streams if DecompressionStream is available
+  if (typeof DecompressionStream !== 'undefined') {
+    let idx = 0;
+    let streamCount = 0;
+    while (streamCount < 40) {
+      const sIdx = raw.indexOf('stream', idx);
+      if (sIdx < 0) break;
+      let start = sIdx + 6;
+      if (raw[start] === '\r' && raw[start + 1] === '\n') start += 2;
+      else if (raw[start] === '\n') start += 1;
+      const eIdx = raw.indexOf('endstream', start);
+      if (eIdx < 0) break;
+      idx = eIdx + 9;
+      streamCount += 1;
+
+      const header = raw.slice(Math.max(0, sIdx - 220), sIdx);
+      if (!header.includes('FlateDecode')) continue;
+      if (eIdx - start > 1024 * 1024) continue;
+
+      const inflated = await inflateBytes(pdfBytes.subarray(start, eIdx));
+      if (inflated) {
+        const txt = extractPdfStringsFromStream(bytesToLatin1(inflated));
+        if (txt.trim()) chunks.push(txt);
+      }
+    }
+  }
+  return chunks.join('\n').replace(/[ \t]+/g, ' ').trim();
+}
+
+async function fetchNoteAttachmentsSummary(joplinApi, noteId) {
+  try {
+    const res = await joplinApi.data.get(['notes', noteId, 'resources'], {
+      fields: ['id', 'title', 'mime', 'filename', 'file_extension', 'size', 'ocr_text'],
+    });
+    return ((res && res.items) || []).map((r) => ({
+      resource_id: r.id,
+      title: r.title || r.filename || r.id,
+      mime: r.mime || '',
+      file_extension: r.file_extension || '',
+      size: r.size || 0,
+      has_ocr_text: Boolean(r.ocr_text && String(r.ocr_text).trim()),
+    }));
+  } catch (_) {
+    return [];
+  }
+}
+
 async function executeJoplinTool(joplinApi, name, args, options) {
   const confirmDelete = options && options.confirmDelete !== false;
+  const pendingVisionImages = options && Array.isArray(options.pendingVisionImages) ? options.pendingVisionImages : null;
   const safeArgs = args && typeof args === 'object' ? args : {};
 
   switch (name) {
@@ -398,11 +597,13 @@ async function executeJoplinTool(joplinApi, name, args, options) {
       } catch (_) {}
       const body = note.body || '';
       const truncated = body.length > MAX_NOTE_READ_CHARS;
+      const attachments = await fetchNoteAttachmentsSummary(joplinApi, note.id);
       return {
         id: note.id,
         title: note.title,
         parent_id: note.parent_id,
         tags,
+        attachments,
         updated_at: formatTime(note.updated_time),
         body: truncated ? body.slice(0, MAX_NOTE_READ_CHARS) : body,
         total_chars: body.length,
@@ -422,6 +623,7 @@ async function executeJoplinTool(joplinApi, name, args, options) {
         const tagRes = await joplinApi.data.get(['notes', noteId, 'tags'], { fields: ['id', 'title'] });
         tags = (tagRes && tagRes.items ? tagRes.items : []).map((t) => t.title);
       } catch (_) {}
+      const attachments = await fetchNoteAttachmentsSummary(joplinApi, noteId);
       const body = note.body || '';
       const offset = Math.max(0, Number(safeArgs.offset) || 0);
       const maxChars = Math.max(500, Math.min(60000, Number(safeArgs.max_chars) || MAX_NOTE_READ_CHARS));
@@ -431,6 +633,7 @@ async function executeJoplinTool(joplinApi, name, args, options) {
         title: note.title,
         parent_id: note.parent_id,
         tags,
+        attachments,
         created_at: formatTime(note.created_time),
         updated_at: formatTime(note.updated_time),
         is_todo: Boolean(note.is_todo),
@@ -544,6 +747,129 @@ async function executeJoplinTool(joplinApi, name, args, options) {
       return { ok: true, deleted_folder_id: folderId, title: folder ? folder.title : '' };
     }
 
+    case 'list_note_attachments': {
+      const noteId = String(safeArgs.note_id || '').trim();
+      if (!noteId) return { error: 'note_id is required' };
+      const attachments = await fetchNoteAttachmentsSummary(joplinApi, noteId);
+      return { note_id: noteId, count: attachments.length, attachments };
+    }
+
+    case 'read_attachment': {
+      const resourceId = String(safeArgs.resource_id || '').trim().replace(/^:\//, '');
+      if (!resourceId) return { error: 'resource_id is required' };
+      const meta = await joplinApi.data.get(['resources', resourceId], {
+        fields: ['id', 'title', 'mime', 'filename', 'file_extension', 'size', 'ocr_text'],
+      });
+      if (!meta) return { error: `Attachment not found: ${resourceId}` };
+
+      const title = meta.title || meta.filename || resourceId;
+      const mime = String(meta.mime || '').toLowerCase();
+      const ext = String(meta.file_extension || (title.includes('.') ? title.split('.').pop() : '')).toLowerCase();
+      const offset = Math.max(0, Number(safeArgs.offset) || 0);
+      const maxChars = Math.max(500, Math.min(60000, Number(safeArgs.max_chars) || MAX_NOTE_READ_CHARS));
+
+      // 1. Image attachment -> encode base64 and attach for DeepSeek Vision
+      const isImage = mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(ext);
+      if (isImage) {
+        if (meta.size && meta.size > MAX_IMAGE_BYTES) {
+          return { error: `Image "${title}" is too large (${Math.round(meta.size / 1024 / 1024)} MB > 8 MB limit).` };
+        }
+        const raw = await joplinApi.data.get(['resources', resourceId, 'file']);
+        const bytes = toUint8Array(raw);
+        if (!bytes || bytes.length === 0) {
+          return { error: `Failed to read binary image data for "${title}" (id: ${resourceId}).` };
+        }
+        const resolvedMime = mime.startsWith('image/') ? mime : `image/${ext === 'jpg' ? 'jpeg' : (ext || 'png')}`;
+        const dataUrl = `data:${resolvedMime};base64,${uint8ToBase64(bytes)}`;
+        if (pendingVisionImages) {
+          pendingVisionImages.push({ resource_id: resourceId, title, mime: resolvedMime, dataUrl });
+        }
+        return {
+          ok: true,
+          kind: 'image',
+          resource_id: resourceId,
+          title,
+          mime: resolvedMime,
+          bytes: bytes.length,
+          ocr_text: meta.ocr_text ? String(meta.ocr_text).slice(0, 4000) : '',
+          note: 'The full image has been attached in the immediately following user message so you can inspect it visually.',
+        };
+      }
+
+      // 2. PDF attachment -> Joplin OCR text first, then built-in lightweight PDF text extraction
+      const isPdf = mime === 'application/pdf' || ext === 'pdf';
+      if (isPdf) {
+        let text = meta.ocr_text ? String(meta.ocr_text).trim() : '';
+        let source = 'joplin_ocr';
+        if (!text) {
+          const raw = await joplinApi.data.get(['resources', resourceId, 'file']);
+          const bytes = toUint8Array(raw);
+          if (bytes && bytes.length > 0 && bytes.length <= MAX_IMAGE_BYTES) {
+            text = await extractPdfTextFallback(bytes);
+            source = 'pdf_stream_parser';
+          }
+        }
+        if (!text) {
+          return {
+            ok: false,
+            kind: 'pdf',
+            resource_id: resourceId,
+            title,
+            error: 'No extractable text found in this PDF (it may be a scanned image-only PDF without Joplin OCR text yet).',
+          };
+        }
+        const slice = text.slice(offset, offset + maxChars);
+        return {
+          ok: true,
+          kind: 'pdf',
+          source,
+          resource_id: resourceId,
+          title,
+          offset,
+          total_chars: text.length,
+          truncated: offset + slice.length < text.length,
+          content: slice,
+        };
+      }
+
+      // 3. Text / XML / Diagram (.drawio, .svg, .json, .md, .csv, code)
+      const isText = mime.startsWith('text/') || mime.includes('xml') || mime.includes('json') || TEXT_EXTENSIONS.has(ext);
+      if (isText) {
+        if (meta.size && meta.size > MAX_TEXT_FILE_BYTES) {
+          return { error: `Text attachment "${title}" exceeds 4 MB limit.` };
+        }
+        const raw = await joplinApi.data.get(['resources', resourceId, 'file']);
+        const bytes = toUint8Array(raw);
+        if (!bytes || bytes.length === 0) {
+          return { error: `Failed to read attachment data for "${title}".` };
+        }
+        const text = new TextDecoder('utf-8').decode(bytes);
+        const slice = text.slice(offset, offset + maxChars);
+        return {
+          ok: true,
+          kind: 'text',
+          resource_id: resourceId,
+          title,
+          mime,
+          file_extension: ext,
+          offset,
+          total_chars: text.length,
+          truncated: offset + slice.length < text.length,
+          content: slice,
+        };
+      }
+
+      return {
+        ok: false,
+        resource_id: resourceId,
+        title,
+        mime,
+        file_extension: ext,
+        ocr_text: meta.ocr_text ? String(meta.ocr_text).slice(0, maxChars) : '',
+        error: `Unsupported binary attachment type (${mime || ext || 'unknown'}).`,
+      };
+    }
+
     case 'manage_note_tags': {
       const action = String(safeArgs.action || '').trim();
       const noteId = String(safeArgs.note_id || '').trim();
@@ -596,6 +922,8 @@ function summarizeToolCall(name, args) {
     case 'move_notes': return `移动 ${(a.note_ids || []).length} 篇笔记`;
     case 'delete_note': return '删除笔记';
     case 'delete_folder': return '删除笔记本';
+    case 'list_note_attachments': return '查看笔记附件列表';
+    case 'read_attachment': return '读取图片/附件';
     case 'manage_note_tags': return `标签操作 (${a.action || ''}: ${a.tag_name || ''})`;
     case 'deepseek_web_search': return 'DeepSeek 联网搜索';
     case 'deepseek_read_url': return 'DeepSeek 读取网页';
@@ -841,6 +1169,8 @@ async function runAgentTurn({
   let finalReasoning = '';
   let streamedAny = false;
 
+  let hasVisionInConversation = false;
+
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     if (onStatus) {
       const effort = settings.reasoningEffort || 'medium';
@@ -862,10 +1192,15 @@ async function runAgentTurn({
     };
 
     const prevReasoning = finalReasoning;
+    // Automatically use deepseek-flash for vision turns if user selected text-only deepseek-v4-pro
+    const effectiveModel = hasVisionInConversation && settings.model === 'deepseek-v4-pro'
+      ? 'deepseek-flash'
+      : settings.model;
+
     const data = await callDeepSeekApi({
       apiKey: settings.apiKey.trim(),
       baseUrl: settings.baseUrl,
-      model: settings.model,
+      model: effectiveModel,
       messages,
       reasoningEffort: settings.reasoningEffort,
       thinkingMode: settings.thinkingMode,
@@ -928,6 +1263,8 @@ async function runAgentTurn({
     }
     messages.push(turnMsg);
 
+    const pendingVisionImages = [];
+
     for (const tc of toolCalls) {
       const fnName = tc.function && tc.function.name;
       let parsedArgs = {};
@@ -944,6 +1281,7 @@ async function runAgentTurn({
       try {
         toolResult = await executeJoplinTool(joplinApi, fnName, parsedArgs, {
           confirmDelete: settings.confirmDelete,
+          pendingVisionImages,
         });
       } catch (err) {
         toolResult = { error: err && err.message ? err.message : String(err) };
@@ -961,6 +1299,24 @@ async function runAgentTurn({
         tool_call_id: tc.id,
         content: JSON.stringify(toolResult),
       });
+    }
+
+    // Inject attached images as a multimodal user message right after tool outputs for DeepSeek Vision
+    if (pendingVisionImages.length > 0) {
+      hasVisionInConversation = true;
+      const parts = [
+        {
+          type: 'text',
+          text: `Attached Joplin image(s) for visual inspection: ${pendingVisionImages.map((im) => `${im.title} (${im.resource_id})`).join(', ')}`,
+        },
+      ];
+      for (const im of pendingVisionImages) {
+        parts.push({
+          type: 'image_url',
+          image_url: { url: im.dataUrl },
+        });
+      }
+      messages.push({ role: 'user', content: parts });
     }
   }
 
