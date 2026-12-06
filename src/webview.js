@@ -637,6 +637,7 @@
         includeCurrentNoteContext: $('ds-chk-context').checked,
         confirmDelete: $('ds-chk-confirm-del').checked,
         themeMode: $('ds-select-theme').value,
+        customSystemPrompt: $('ds-input-sysprompt').value,
       };
       const resp = await webviewApi.postMessage({ type: 'saveSettings', settings: payload });
       if (resp && resp.ok) {
@@ -775,6 +776,7 @@
         $('ds-chk-websearch').checked = currentSettings.webSearch;
         $('ds-chk-context').checked = Boolean(s.includeCurrentNoteContext);
         $('ds-chk-confirm-del').checked = Boolean(s.confirmDelete);
+        if ($('ds-input-sysprompt')) $('ds-input-sysprompt').value = s.customSystemPrompt || '';
         applyTheme(currentSettings.themeMode);
         syncModeIndicators();
 

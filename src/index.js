@@ -680,8 +680,12 @@ async function runAgentTurn({
     ? '\n[Web Search Status: ENABLED. You have active access to DeepSeek official web search tools (`deepseek_web_search` and `deepseek_read_url`). Use them proactively whenever the user asks to search the web or asks for up-to-date/external information.]'
     : '\n[Web Search Status: DISABLED. You currently only have access to local Joplin note tools.]';
 
+  const customPromptBlock = settings.customSystemPrompt && settings.customSystemPrompt.trim()
+    ? `\n\n[User Custom System Prompt]\n${settings.customSystemPrompt.trim()}`
+    : '';
+
   const messages = [
-    { role: 'system', content: SYSTEM_PROMPT + webSearchHint + currentNoteHint },
+    { role: 'system', content: SYSTEM_PROMPT + customPromptBlock + webSearchHint + currentNoteHint },
     ...history,
     { role: 'user', content: userText },
   ];
@@ -878,6 +882,10 @@ function buildPanelHtml() {
         <input id="ds-input-baseurl" type="text" placeholder="https://api.deepseek.com" />
       </div>
     </div>
+    <div class="ds-field">
+      <label for="ds-input-sysprompt">自定义 System Prompt (可选，追加到默认规范后)</label>
+      <textarea id="ds-input-sysprompt" rows="3" placeholder="例如：请用傲娇可爱的鲸鱼娘口吻回复，笔记风格偏向极简 bullet points…"></textarea>
+    </div>
     <div class="ds-toggles">
       <label class="ds-check"><input id="ds-chk-websearch" type="checkbox" /> 启用 DeepSeek 官方联网搜索</label>
       <label class="ds-check"><input id="ds-chk-context" type="checkbox" checked /> 自动附带当前笔记上下文</label>
@@ -1039,6 +1047,14 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           },
           label: '界面主题',
         },
+        customSystemPrompt: {
+          value: '',
+          type: SETTING_TYPE.String,
+          section: 'deepseekAssistant',
+          public: true,
+          label: '自定义 System Prompt',
+          description: '可选：自定义人设、语气或笔记写作规范，会自动追加在内置工具与数学公式规范之后。',
+        },
       });
 
       async function loadSettings() {
@@ -1051,6 +1067,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           includeCurrentNoteContext: Boolean(await joplin.settings.value('includeCurrentNoteContext')),
           confirmDelete: Boolean(await joplin.settings.value('confirmDelete')),
           themeMode: (await joplin.settings.value('themeMode')) || 'auto',
+          customSystemPrompt: (await joplin.settings.value('customSystemPrompt')) || '',
         };
       }
 
@@ -1088,6 +1105,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
               includeCurrentNoteContext: settings.includeCurrentNoteContext,
               confirmDelete: settings.confirmDelete,
               themeMode: settings.themeMode,
+              customSystemPrompt: settings.customSystemPrompt,
             },
             currentNote,
             history: chatHistory,
@@ -1153,6 +1171,9 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
           if (typeof s.themeMode === 'string' && s.themeMode.trim()) {
             await joplin.settings.setValue('themeMode', s.themeMode.trim());
           }
+          if (typeof s.customSystemPrompt === 'string') {
+            await joplin.settings.setValue('customSystemPrompt', s.customSystemPrompt);
+          }
           const updated = await loadSettings();
           return {
             ok: true,
@@ -1161,6 +1182,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
             webSearch: updated.webSearch,
             reasoningEffort: updated.reasoningEffort,
             themeMode: updated.themeMode,
+            customSystemPrompt: updated.customSystemPrompt,
           };
         }
 

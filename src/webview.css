@@ -282,19 +282,28 @@ html, body {
 
 .ds-field input[type="text"],
 .ds-field input[type="password"],
-.ds-field select {
+.ds-field select,
+.ds-field textarea {
   width: 100%;
   padding: 8px 10px;
   border-radius: 11px;
   border: 0.5px solid var(--ds-rule);
   background: var(--ds-input-bg);
   color: var(--ds-ink);
+  font-family: inherit;
   font-size: 13px;
+  line-height: 1.45;
   outline: none;
 }
 
+.ds-field textarea {
+  resize: vertical;
+  min-height: 62px;
+}
+
 .ds-field input:focus,
-.ds-field select:focus {
+.ds-field select:focus,
+.ds-field textarea:focus {
   border-color: var(--ds-accent);
 }
 
