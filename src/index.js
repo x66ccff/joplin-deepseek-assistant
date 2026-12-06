@@ -603,14 +603,24 @@ function summarizeToolCall(name, args) {
   }
 }
 
-async function callDeepSeekApi({ apiKey, baseUrl, model, messages, reasoningEffort, thinkingMode, webSearch, fetchFn }) {
+async function callDeepSeekApi({
+  apiKey,
+  baseUrl,
+  model,
+  messages,
+  reasoningEffort,
+  thinkingMode,
+  webSearch,
+  onReasoningDelta,
+  onContentDelta,
+  fetchFn,
+}) {
   const cleanBase = (baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
   const endpoint = cleanBase.endsWith('/chat/completions')
     ? cleanBase
     : `${cleanBase}/chat/completions`;
 
   let effort = reasoningEffort || (thinkingMode === false ? 'none' : 'medium');
-  // DeepSeek API requires thinking mode enabled when combining deepseek_web_search with client tools
   if (webSearch && effort === 'none') {
     effort = 'medium';
   }
@@ -619,6 +629,7 @@ async function callDeepSeekApi({ apiKey, baseUrl, model, messages, reasoningEffo
     ? [...DEEPSEEK_WEB_TOOLS, ...TOOL_DEFINITIONS]
     : TOOL_DEFINITIONS;
 
+  const wantStream = Boolean(onReasoningDelta || onContentDelta);
   const payload = {
     model: model || DEFAULT_MODEL,
     messages,
@@ -626,6 +637,7 @@ async function callDeepSeekApi({ apiKey, baseUrl, model, messages, reasoningEffo
     tool_choice: 'auto',
     thinking: { type: effectiveThinking ? 'enabled' : 'disabled' },
     reasoning_effort: effort,
+    stream: wantStream,
   };
 
   const doFetch = fetchFn || fetch;
@@ -638,19 +650,152 @@ async function callDeepSeekApi({ apiKey, baseUrl, model, messages, reasoningEffo
     body: JSON.stringify(payload),
   });
 
+  if (!resp.ok) {
+    const errText = await resp.text();
+    let msg = errText.slice(0, 300);
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed && parsed.error && parsed.error.message) msg = parsed.error.message;
+    } catch (_) {}
+    throw new Error(`DeepSeek API error (HTTP ${resp.status}): ${msg}`);
+  }
+
+  // Real SSE streaming path (when runtime supports ReadableStream getReader)
+  if (wantStream && resp.body && typeof resp.body.getReader === 'function') {
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let content = '';
+    let reasoningContent = '';
+    const toolCallsByIdx = new Map();
+    const serverToolCalls = [];
+
+    function processSseLine(rawLine) {
+      const line = rawLine.trim();
+      if (!line || !line.startsWith('data:')) return;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') return;
+      let chunk;
+      try {
+        chunk = JSON.parse(dataStr);
+      } catch (_) {
+        return;
+      }
+      const choice = chunk && chunk.choices && chunk.choices[0];
+      const delta = choice && choice.delta;
+      if (!delta) return;
+
+      if (typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0) {
+        reasoningContent += delta.reasoning_content;
+        if (onReasoningDelta) onReasoningDelta(delta.reasoning_content, reasoningContent);
+      }
+      if (typeof delta.content === 'string' && delta.content.length > 0) {
+        content += delta.content;
+        if (onContentDelta) onContentDelta(delta.content, content);
+      }
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tc of delta.tool_calls) {
+          const idx = typeof tc.index === 'number' ? tc.index : 0;
+          if (!toolCallsByIdx.has(idx)) {
+            toolCallsByIdx.set(idx, {
+              id: tc.id || '',
+              type: tc.type || 'function',
+              function: { name: '', arguments: '' },
+            });
+          }
+          const entry = toolCallsByIdx.get(idx);
+          if (tc.id) entry.id = tc.id;
+          if (tc.type) entry.type = tc.type;
+          if (tc.function) {
+            if (tc.function.name) entry.function.name += tc.function.name;
+            if (tc.function.arguments) entry.function.arguments += tc.function.arguments;
+          }
+        }
+      }
+      if (Array.isArray(delta.server_tool_calls)) {
+        for (const stc of delta.server_tool_calls) {
+          serverToolCalls.push(stc);
+        }
+      }
+    }
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split(/\r?\n/);
+      buffer = parts.pop() || '';
+      for (const p of parts) processSseLine(p);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const p of buffer.split(/\r?\n/)) processSseLine(p);
+    }
+
+    const toolCalls = Array.from(toolCallsByIdx.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, v]) => v);
+
+    const message = {
+      role: 'assistant',
+      content,
+    };
+    if (reasoningContent) message.reasoning_content = reasoningContent;
+    if (toolCalls.length > 0) message.tool_calls = toolCalls;
+    if (serverToolCalls.length > 0) message.server_tool_calls = serverToolCalls;
+
+    return { choices: [{ message }], _streamed: true };
+  }
+
+  // Fallback for runtimes without ReadableStream (e.g., older React Native fetch)
   const rawText = await resp.text();
+  if (wantStream && rawText.includes('data:')) {
+    let content = '';
+    let reasoningContent = '';
+    const toolCallsByIdx = new Map();
+    const serverToolCalls = [];
+    for (const rawLine of rawText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') continue;
+      try {
+        const chunk = JSON.parse(dataStr);
+        const delta = chunk && chunk.choices && chunk.choices[0] && chunk.choices[0].delta;
+        if (!delta) continue;
+        if (typeof delta.reasoning_content === 'string') reasoningContent += delta.reasoning_content;
+        if (typeof delta.content === 'string') content += delta.content;
+        if (Array.isArray(delta.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            const idx = typeof tc.index === 'number' ? tc.index : 0;
+            if (!toolCallsByIdx.has(idx)) {
+              toolCallsByIdx.set(idx, { id: tc.id || '', type: tc.type || 'function', function: { name: '', arguments: '' } });
+            }
+            const entry = toolCallsByIdx.get(idx);
+            if (tc.id) entry.id = tc.id;
+            if (tc.function) {
+              if (tc.function.name) entry.function.name += tc.function.name;
+              if (tc.function.arguments) entry.function.arguments += tc.function.arguments;
+            }
+          }
+        }
+        if (Array.isArray(delta.server_tool_calls)) serverToolCalls.push(...delta.server_tool_calls);
+      } catch (_) {}
+    }
+    const toolCalls = Array.from(toolCallsByIdx.entries()).sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+    const message = { role: 'assistant', content };
+    if (reasoningContent) message.reasoning_content = reasoningContent;
+    if (toolCalls.length > 0) message.tool_calls = toolCalls;
+    if (serverToolCalls.length > 0) message.server_tool_calls = serverToolCalls;
+    return { choices: [{ message }], _streamed: false };
+  }
+
   let data = null;
   try {
     data = JSON.parse(rawText);
   } catch (_) {
     throw new Error(`DeepSeek API returned non-JSON (HTTP ${resp.status}): ${rawText.slice(0, 300)}`);
   }
-
-  if (!resp.ok) {
-    const msg = (data && data.error && data.error.message) || rawText.slice(0, 300);
-    throw new Error(`DeepSeek API error (HTTP ${resp.status}): ${msg}`);
-  }
-
   return data;
 }
 
@@ -660,6 +805,7 @@ async function runAgentTurn({
   userText,
   settings,
   onStatus,
+  onStream,
   fetchFn,
 }) {
   if (!settings.apiKey || !settings.apiKey.trim()) {
@@ -693,6 +839,7 @@ async function runAgentTurn({
   const toolTrace = [];
   let finalReply = '';
   let finalReasoning = '';
+  let streamedAny = false;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     if (onStatus) {
@@ -704,6 +851,17 @@ async function runAgentTurn({
       }
     }
 
+    let lastPushAt = 0;
+    const pushThrottled = (kind, fullText, force) => {
+      if (!onStream) return;
+      const now = Date.now();
+      if (!force && now - lastPushAt < 55) return;
+      lastPushAt = now;
+      streamedAny = true;
+      onStream({ kind, text: fullText });
+    };
+
+    const prevReasoning = finalReasoning;
     const data = await callDeepSeekApi({
       apiKey: settings.apiKey.trim(),
       baseUrl: settings.baseUrl,
@@ -712,6 +870,17 @@ async function runAgentTurn({
       reasoningEffort: settings.reasoningEffort,
       thinkingMode: settings.thinkingMode,
       webSearch: settings.webSearch,
+      onReasoningDelta: onStream
+        ? (_delta, roundReasoning) => {
+            const combined = prevReasoning ? `${prevReasoning}\n\n---\n\n${roundReasoning}` : roundReasoning;
+            pushThrottled('reasoning', combined, false);
+          }
+        : null,
+      onContentDelta: onStream
+        ? (_delta, roundContent) => {
+            pushThrottled('content', roundContent, false);
+          }
+        : null,
       fetchFn,
     });
 
@@ -722,9 +891,10 @@ async function runAgentTurn({
 
     const assistantMsg = choice.message;
     if (assistantMsg.reasoning_content) {
-      finalReasoning = finalReasoning
-        ? `${finalReasoning}\n\n---\n\n${assistantMsg.reasoning_content}`
+      finalReasoning = prevReasoning
+        ? `${prevReasoning}\n\n---\n\n${assistantMsg.reasoning_content}`
         : assistantMsg.reasoning_content;
+      if (data._streamed) pushThrottled('reasoning', finalReasoning, true);
     }
 
     // Record server-side DeepSeek web search / read_url calls if present
@@ -744,6 +914,7 @@ async function runAgentTurn({
 
     if (toolCalls.length === 0) {
       finalReply = assistantMsg.content || '';
+      if (data._streamed && finalReply) pushThrottled('content', finalReply, true);
       break;
     }
 
@@ -801,6 +972,7 @@ async function runAgentTurn({
     reply: finalReply,
     reasoning: finalReasoning,
     toolTrace,
+    streamed: streamedAny,
   };
 }
 
@@ -1204,6 +1376,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
               userText,
               settings,
               onStatus: (text) => safePostMessage({ type: 'status', text }),
+              onStream: (chunk) => safePostMessage({ type: 'stream', kind: chunk.kind, text: chunk.text }),
             });
 
             chatHistory.push({ role: 'user', content: userText });
@@ -1217,6 +1390,7 @@ if (typeof joplin !== 'undefined' && joplin && joplin.plugins) {
               reply: result.reply,
               reasoning: result.reasoning,
               toolTrace: result.toolTrace,
+              streamed: result.streamed,
               model: settings.model,
               elapsedMs: Date.now() - startedAt,
             };

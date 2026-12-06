@@ -7,6 +7,9 @@
   let isSending = false;
   let timerHandle = null;
   let timerStart = 0;
+  let activeStreamEl = null;
+  let activeStreamHasContent = false;
+  let typewriterHandle = null;
   let currentSettings = {
     model: 'deepseek-flash',
     webSearch: false,
@@ -505,9 +508,123 @@
     }
   }
 
-  function scrollToBottom() {
+  function isNearBottom() {
     const el = $('ds-messages');
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return true;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+  }
+
+  function scrollToBottom(force) {
+    const el = $('ds-messages');
+    if (el && (force || isNearBottom())) el.scrollTop = el.scrollHeight;
+  }
+
+  function createStreamingBubble() {
+    clearWelcome();
+    const container = $('ds-messages');
+    const div = document.createElement('div');
+    div.className = 'ds-msg ds-msg-assistant ds-streaming';
+    div.innerHTML =
+      '<div class="ds-stream-tools"></div>' +
+      '<details class="ds-reasoning hidden" open><summary>✦ 深度思考中…</summary><div class="ds-md ds-stream-reason"></div></details>' +
+      '<div class="ds-md ds-stream-body"><span class="ds-caret"></span></div>' +
+      '<div class="ds-stream-foot"></div>';
+    container.appendChild(div);
+    scrollToBottom(true);
+    return div;
+  }
+
+  function updateStreamingChunk(kind, text) {
+    if (!activeStreamEl) return;
+    if (kind === 'reasoning') {
+      const det = activeStreamEl.querySelector('.ds-reasoning');
+      const box = activeStreamEl.querySelector('.ds-stream-reason');
+      if (det && box) {
+        det.classList.remove('hidden');
+        box.innerHTML = renderMarkdown(text);
+      }
+    } else if (kind === 'content') {
+      activeStreamHasContent = true;
+      const body = activeStreamEl.querySelector('.ds-stream-body');
+      const det = activeStreamEl.querySelector('.ds-reasoning');
+      if (det && !det.classList.contains('hidden')) {
+        const sum = det.querySelector('summary');
+        if (sum) sum.textContent = '✦ 深度思考过程';
+        det.removeAttribute('open');
+      }
+      if (body) {
+        body.innerHTML = `${renderMarkdown(text)}<span class="ds-caret"></span>`;
+      }
+    }
+    scrollToBottom(false);
+  }
+
+  function finalizeStreamingBubble(el, replyText, extra, animateTypewriter) {
+    if (!el) return;
+    el.classList.remove('ds-streaming');
+
+    const toolsBox = el.querySelector('.ds-stream-tools');
+    if (toolsBox && extra && Array.isArray(extra.toolTrace) && extra.toolTrace.length > 0) {
+      const items = extra.toolTrace
+        .map((t) => `<div class="ds-tool-item">${t.ok ? '✓' : '!'} ${escapeHtml(t.label)}</div>`)
+        .join('');
+      toolsBox.innerHTML = `<details class="ds-tools"><summary><span>🔧</span><span>已执行 ${extra.toolTrace.length} 步工具调用</span></summary>${items}</details>`;
+    }
+
+    const det = el.querySelector('.ds-reasoning');
+    const rBox = el.querySelector('.ds-stream-reason');
+    if (det && rBox && extra && extra.reasoning) {
+      det.classList.remove('hidden');
+      det.removeAttribute('open');
+      const sum = det.querySelector('summary');
+      if (sum) sum.textContent = '✦ 深度思考过程';
+      rBox.innerHTML = renderMarkdown(extra.reasoning);
+    } else if (det && (!extra || !extra.reasoning)) {
+      det.classList.add('hidden');
+    }
+
+    const footBox = el.querySelector('.ds-stream-foot');
+    const replyId = replyStore.length;
+    replyStore.push(replyText);
+    const metaParts = [];
+    if (extra && extra.model) metaParts.push(extra.model === 'deepseek-v4-pro' ? 'V4 Pro' : 'Flash');
+    if (extra && Array.isArray(extra.toolTrace) && extra.toolTrace.length > 0) metaParts.push(`${extra.toolTrace.length} 步`);
+    if (extra && typeof extra.elapsedMs === 'number') metaParts.push(`${(extra.elapsedMs / 1000).toFixed(1)}s`);
+    const footHtml =
+      `<div class="ds-turn-foot">` +
+      `<button type="button" class="ds-foot-btn ds-copy-reply" data-reply-id="${replyId}">复制全文</button>` +
+      `<span class="ds-foot-meta">${escapeHtml(metaParts.join(' · '))}</span>` +
+      `</div>`;
+
+    const body = el.querySelector('.ds-stream-body');
+    if (!animateTypewriter || !replyText || replyText.length < 4) {
+      if (body) body.innerHTML = renderMarkdown(replyText);
+      if (footBox) footBox.innerHTML = footHtml;
+      scrollToBottom(false);
+      return;
+    }
+
+    // Smooth fallback typewriter reveal when Android runtime buffers SSE until completion
+    let cursor = 0;
+    const total = replyText.length;
+    const step = Math.max(2, Math.ceil(total / 48));
+    if (typewriterHandle) clearInterval(typewriterHandle);
+    typewriterHandle = setInterval(() => {
+      cursor = Math.min(total, cursor + step);
+      if (body) {
+        const partial = replyText.slice(0, cursor);
+        body.innerHTML = cursor < total
+          ? `${renderMarkdown(partial)}<span class="ds-caret"></span>`
+          : renderMarkdown(replyText);
+      }
+      scrollToBottom(false);
+      if (cursor >= total) {
+        clearInterval(typewriterHandle);
+        typewriterHandle = null;
+        if (footBox) footBox.innerHTML = footHtml;
+        scrollToBottom(false);
+      }
+    }, 24);
   }
 
   function clearWelcome() {
@@ -585,24 +702,30 @@
     isSending = true;
     updateSendButton();
     appendMessage('user', text);
+    activeStreamHasContent = false;
+    activeStreamEl = createStreamingBubble();
     startDockTimer();
-    setStatus(currentSettings.webSearch ? '🌐 联网思考中…' : '思考中…');
+    setStatus(currentSettings.webSearch ? '联网思考中…' : '深度思考中…');
 
     try {
       const resp = await webviewApi.postMessage({ type: 'chat', text });
       if (resp && resp.ok) {
-        appendMessage('assistant', resp.reply, {
+        const needFallbackReveal = !activeStreamHasContent;
+        finalizeStreamingBubble(activeStreamEl, resp.reply, {
           reasoning: resp.reasoning,
           toolTrace: resp.toolTrace,
           model: resp.model || currentSettings.model,
           elapsedMs: resp.elapsedMs,
-        });
+        }, needFallbackReveal);
       } else {
+        if (activeStreamEl) activeStreamEl.remove();
         appendMessage('error', (resp && resp.error) || '请求失败，请检查网络或 API Key。');
       }
     } catch (err) {
+      if (activeStreamEl) activeStreamEl.remove();
       appendMessage('error', `通信错误: ${err && err.message ? err.message : String(err)}`);
     } finally {
+      activeStreamEl = null;
       isSending = false;
       setStatus('');
       updateSendButton();
@@ -752,6 +875,7 @@
         const msg = ev && ev.message ? ev.message : ev;
         if (!msg) return;
         if (msg.type === 'status') setStatus(msg.text);
+        else if (msg.type === 'stream') updateStreamingChunk(msg.kind, msg.text);
         else if (msg.type === 'currentNoteChanged') updateCurrentNoteLabel(msg.currentNote);
       });
     }

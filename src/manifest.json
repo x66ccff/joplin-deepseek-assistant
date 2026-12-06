@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "com.x66ccff.joplin.deepseek-assistant",
   "app_min_version": "3.0",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "name": "DeepSeek Assistant",
   "description": "Chat directly with the official DeepSeek API (default: deepseek-flash) with native DeepSeek web search, full Joplin note CRUD tools, Markdown tables, code copy, and LaTeX math rendering. Built for Joplin Mobile (Android) & Desktop.",
   "author": "x66ccff",
