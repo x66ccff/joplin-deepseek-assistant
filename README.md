@@ -61,4 +61,4 @@ DEEPSEEK_API_KEY="sk-your-key" node test_e2e.js
 
 ## License
 
-[MIT](./LICENSE)
+[MIT + NO CLAUDE (MITNC-1.0)](./LICENSE)
